@@ -40,7 +40,7 @@ Install for every session:
 
 ```sh
 hunk extension install /path/to/notes-to-markdown
-# or, once pushed somewhere: hunk extension install <owner>/notes-to-markdown
+# or from GitHub: hunk extension install evantravers/hunk-notes-to-markdown
 ```
 
 ## Usage
