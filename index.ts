@@ -1,33 +1,33 @@
-import type { ExtensionReviewNote, HunkExtensionAPI } from "hunkdiff/extension";
+import type {
+	ExtensionReviewSnapshot,
+	HunkExtensionAPI,
+} from "hunkdiff/extension";
 import {
 	CLIPBOARD_TOOLS,
 	copyToClipboard,
 	hasUnknownToolConfig,
 	resolveClipboardCandidates,
 } from "./clipboard.ts";
-import { formatNotesMarkdown } from "./format.ts";
+import { formatNotesMarkdown, type ReviewNoteLike } from "./format.ts";
 
 /**
  * Yank every review note into the clipboard as one Markdown document.
  *
- * The command context has no "list notes" surface, so the extension collects
- * `note_created` lifecycle events from startup — one per saved note, keyed by
- * id — and formats what it saw when the key fires. Drafts still being composed
- * never emit `note_created`, so they are excluded naturally (and while the
- * note editor has focus it owns the keyboard anyway).
+ * `ctx.review.snapshot()` is the authoritative list-notes surface: saved
+ * notes only (drafts being composed never enter the store), edits and
+ * deletions already reflected, and agent-authored live notes marked by
+ * `source` so they can be filtered out. The heading names the changeset
+ * currently under review, tracked from `changeset_loaded` and kept current
+ * across reloads by `session_reload`.
  */
 export default function notesToMarkdown(hunk: HunkExtensionAPI) {
-	const notes = new Map<string, ExtensionReviewNote>();
 	let changesetTitle: string | null = null;
 
-	// `changeset_loaded` fires on the first load and again on every reload, so
-	// the heading always names the changeset currently under review.
 	hunk.on("changeset_loaded", ({ changeset }) => {
-		changesetTitle = changeset.title?.trim() ? changeset.title : null;
+		changesetTitle = changeset.title.trim() ? changeset.title : null;
 	});
-
-	hunk.on("note_created", ({ note }) => {
-		notes.set(note.id, note);
+	hunk.on("session_reload", ({ changeset }) => {
+		changesetTitle = changeset.title.trim() ? changeset.title : null;
 	});
 
 	if (hasUnknownToolConfig(hunk.config)) {
@@ -43,10 +43,21 @@ export default function notesToMarkdown(hunk: HunkExtensionAPI) {
 		{
 			id: "yank",
 			title: "Yank review notes as Markdown",
-			key: "Y",
+			// `y` and `Y` are Hunk's own copy-selection / copy-selected-hunk
+			// bindings; a bare `Y` default would be refused with a warning.
+			// ctrl+y keeps the mnemonic without colliding.
+			key: "ctrl+y",
 		},
 		async (ctx) => {
-			const saved = [...notes.values()];
+			const snapshot = ctx.review.snapshot();
+			if (!snapshot) {
+				ctx.notify(
+					"Review state is reloading — try again in a moment",
+					"warning",
+				);
+				return;
+			}
+			const saved = collectUserNotes(snapshot);
 			if (saved.length === 0) {
 				ctx.notify(
 					"No review notes to yank — press c on a diff line to write one",
@@ -73,4 +84,44 @@ export default function notesToMarkdown(hunk: HunkExtensionAPI) {
 			}
 		},
 	);
+}
+
+/**
+ * Project the snapshot's saved user notes into the formatter's shape. Notes
+ * arrive in creation order, so the formatter's first-seen file grouping
+ * matches the order the reviewer touched each file. Live agent notes
+ * (`source: "ai" | "agent"`) are a different feature and are excluded — this
+ * yanks the notes the reviewer wrote.
+ */
+function collectUserNotes(
+	snapshot: ExtensionReviewSnapshot,
+): ReviewNoteLike[] {
+	const pathByFileKey = new Map(
+		snapshot.files.map((file) => [file.fileKey, file.path]),
+	);
+	const notes: ReviewNoteLike[] = [];
+	for (const note of snapshot.notes) {
+		if (note.source !== "user") {
+			continue;
+		}
+		const filePath = pathByFileKey.get(note.fileKey);
+		if (!filePath) {
+			continue;
+		}
+		const { anchor } = note;
+		const location =
+			anchor.preferred ??
+			(anchor.newRange
+				? { side: "new" as const, line: anchor.newRange[0] }
+				: anchor.oldRange
+					? { side: "old" as const, line: anchor.oldRange[0] }
+					: undefined);
+		notes.push({
+			filePath,
+			side: location?.side ?? "new",
+			line: location?.line ?? 0,
+			body: note.summary,
+		});
+	}
+	return notes;
 }

@@ -4,7 +4,7 @@ A [Hunk](https://hunk.dev) extension that yanks every review note you've
 written into the clipboard as one formatted Markdown document — ready to paste
 back to the agent that wrote the diff, into a PR description, or anywhere else.
 
-Press **`Y`** (shift+y) during a review. That's it.
+Press **`ctrl+y`** during a review. That's it.
 
 ## What you get
 
@@ -47,20 +47,22 @@ hunk extension install /path/to/notes-to-markdown
 
 1. Review a diff in Hunk; press `c` on a line to write a note (`enter` saves,
    `esc` cancels).
-2. Press `Y`. A toast confirms how many notes were yanked.
+2. Press `ctrl+y`. A toast confirms how many notes were yanked.
 
-Notes still being composed aren't included (a draft hasn't been saved — and
-while the note editor has focus, `Y` types into it like any other key).
+Notes still being composed aren't included (a draft hasn't been saved yet),
+and live agent annotations are left out — this yanks the notes *you* wrote.
 
 ## Configuration
 
 ### Rebind the key
 
-The default chord is just a default. In `~/.config/hunk/config.toml`:
+The default chord is `ctrl+y` (`y` and `Y` belong to Hunk's own
+copy-selection / copy-selected-hunk bindings). It's just a default — in
+`~/.config/hunk/config.toml`:
 
 ```toml
 [keybindings]
-"notes-to-markdown.yank" = "ctrl+y"
+"notes-to-markdown.yank" = "P"
 ```
 
 ### Pick a clipboard tool
@@ -77,11 +79,13 @@ tool = "wl-copy" # pbcopy | wl-copy | xclip | xsel | clip.exe
 
 ## Caveats
 
-- Notes are collected from Hunk's `note_created` lifecycle event (extension
-  API v6 has no list-notes surface and no deletion event). A note removed
-  mid-session through the daemon CLI (`hunk session comment rm`) stays in the
-  yank list until the session restarts.
-- Agent annotations from `--agent-context` sidecars are a different feature
+- Notes come from Hunk's authoritative review snapshot
+  (`ctx.review.snapshot()`), so edits and deletions — including ones made
+  through the daemon CLI (`hunk session comment rm`) — are reflected at yank
+  time. In the rare moment a reload is in flight the snapshot is unavailable
+  and the command asks you to retry.
+- Live agent notes that share the review store (`source` is `ai`/`agent`)
+  and static `--agent-context` sidecar annotations are different features
   and are not included — this yanks the notes *you* wrote.
 
 ## Development
@@ -92,6 +96,6 @@ npm run typecheck   # tsc against the real hunkdiff/extension contract
 npm test            # node --test, formatter unit tests
 ```
 
-Single-folder layout: `index.ts` (factory, event collection, command),
+Single-folder layout: `index.ts` (factory, snapshot collection, command),
 `format.ts` (pure notes → Markdown), `clipboard.ts` (clipboard tool spawn).
 No runtime dependencies.
